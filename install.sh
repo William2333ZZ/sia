@@ -122,11 +122,18 @@ on_path() {
     say "In this terminal, type this first: $line"
 }
 
+its_home() {  # the home that this job of SIA works in, as one word for a shell
+    sed -n -e '/^WorkingDirectory=/{s/^WorkingDirectory=//;s/%%/%/g;p;}' \
+        -e '/<key>WorkingDirectory</{n;s/.*<string>\(.*\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' "$1" |
+        sed "s/'/'\\\\''/g;s/^/'/;s/\$/'/"
+}
+
 remove() {
     [ -e "$app" ] || [ -L "$bin/sia" ] || [ -e "$work" ] || stop "There is no installed SIA to remove."
     jobs=$(grep -ls '/\.local/share/sia/bin/sia' "$home"/Library/LaunchAgents/sia.serve.*.plist \
         "$home"/.config/systemd/user/sia-serve-*.service) || :  # not all of $app: they write some characters another way
-    [ ! "$jobs" ] || stop "A service still starts this SIA: $jobs. Take it away first: sia --home <its home> service uninstall"
+    [ ! "$jobs" ] || stop "A service still starts this SIA: $jobs. Take it away first, then run this again:$(
+        say "$jobs" | while IFS= read -r job; do printf '\n  sia --home %s service uninstall' "$(its_home "$job")"; done)"
     lock
     trap '' HUP INT TERM
     rm -f "$bin/sia"
@@ -146,6 +153,9 @@ remove() {
     done
     [ ! -e "$app" ] || mv "$app" "$work/gone"  # last, so that until then this same command can go on
     say "Removed $app and $bin/sia. Your SIA homes, such as ~/sia-home, are still there."
+    left=$(ls -d "$home/.sia-open" "$home/.sia-console" "$home/Applications/SIA.app" \
+        "${XDG_DATA_HOME:-$home/.local/share}/applications/sia.desktop" 2> /dev/null) || :
+    [ ! "$left" ] || say "SIA's page is still there too. Delete this as well, unless you have another SIA:" "$left"
 }
 
 only_ours

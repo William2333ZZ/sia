@@ -1029,7 +1029,7 @@ def catch_up(k, dm) -> None:
             a = by_id.get(p["run"])
             if a is None or runs.unfinished(a):
                 continue
-            why = {"abandoned": "this Run was abandoned", "failed": "this Run has failed",
+            why = {"abandoned": "this Run was given up", "failed": "this Run has failed",
                    "succeeded": "this Run has ended"}.get(a["status"], "this Run has ended")
             kernel_approval.withdraw(d, p["run"])
             kernel_pr.close_pr(k, a, f"Not swapped in: {why}")

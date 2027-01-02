@@ -965,7 +965,7 @@ class ADamagedRecordStopsEveryDecision(Case):
         self.ask_again_and_reject()
         self.damage(lambda i: i.pop("status"))
         said = self.said("Item 1", "missing or wrong: status")
-        for words, done in ((("approve", "1"), "#1 approved and locked."), (("abandon", "1"), "- Result: abandoned")):
+        for words, done in ((("approve", "1"), "#1 approved and locked."), (("abandon", "1"), "- Result: given up")):
             code, out = sia(*words)
             self.assertEqual(code, 0, out)
             self.assertIn(done, out)

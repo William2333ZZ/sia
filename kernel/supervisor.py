@@ -166,12 +166,12 @@ class Kernel:
         """Serve: do the work the decision maker approved, by dependency, on as many places as the config gives (#14, #39)."""
         return pool.serve(self, until_idle, held_back, by_the_job)
 
-    def approve(self, numbers: list, note: str = "") -> tuple[int, str]:
+    def approve(self, numbers: list, note: str = "", starts: str = "") -> tuple[int, str]:
         """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock
         records are read and rewritten under their own file lock, so they do not overwrite a running serve; serve gets
         them the next time it takes an Order, and a free slot takes it at once."""
         try:
-            ok, text = order_ops.approve(self, numbers, note)
+            ok, text = order_ops.approve(self, numbers, note, starts)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         for name, n in map(desks.parse, numbers) if ok else ():
@@ -586,6 +586,10 @@ class Kernel:
                 return True
             fcntl.flock(probe, fcntl.LOCK_UN)
             return False
+
+    def is_there(self) -> bool:
+        """Whether SIA works in this home, or changes to another Kernel just now: then nobody holds the lock for about a second."""
+        return self.run_lock_held() or pool.was_there_lately(self, STOP_ACK_SECONDS)
 
     def status(self) -> tuple[int, str]:
         code, text = self._status()

@@ -185,10 +185,11 @@ def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
     return f"{desk.show(n)}: {why}." if why else ""
 
 
-def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
+def approve(k, numbers: list, note: str = "", starts: str = "") -> tuple[bool, str]:
     """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3.
-    note: becomes part of the locked text of each. Returns whether all are approved, and what to say. One that the
-    person took back while this works is left out, because that word came later."""
+    note: becomes part of the locked text of each. starts: the command that starts SIA, for somebody who approves while it does not run.
+    Returns whether all are approved, and what to say. One that the person took back while this works is left out, because that word
+    came later."""
     said = exactly_now()  # before the first look at GitHub, which can take long
     chosen = []
     for text in numbers:
@@ -205,7 +206,7 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
         them = "it" if len(changed) == 1 else "them"
         return False, (f"Not approved: {' and '.join(changed)} changed after SIA said what it would answer. Read {them} again. "
                        f"If you still want {them}, run this again.")
-    ok, lines = True, []
+    ok, can_start, lines = True, False, []
     for desk, n, issue in chosen:
         try:
             approve_and_lock(desk, n, "approved by the decision maker", None, note=note, said=said)
@@ -215,8 +216,11 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
             continue
         take_label_off(desk, n)
         waits = desks.project_problem(k, {"project": desk.project_of(issue.get("labels"))})
+        can_start = can_start or not waits
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" {f'for {desk.name}' if desk.here else f'in {desk.repo}'}.")
                      + (f" It cannot start now: {waits[:1].lower()}{waits[1:]}." if waits else ""))
+    if starts and can_start and not k.is_there():
+        lines.append(f"SIA is not running, so nothing starts yet. `{starts}` starts it.")
     return ok, "\n".join(lines)
 
 

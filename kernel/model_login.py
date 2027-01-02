@@ -138,7 +138,7 @@ def _set_up(k, program: str, new: Path) -> str:
         caps = caps or _limits(k, p)
         for model, others in ((name, models[i:]) for i, name in enumerate(models, 1)):
             seconds = NEXT_SECONDS if others else TRY_SECONDS
-            say("", f"  SIA now asks {model} for one word, to see that it answers. This uses a little of your plan there",
+            say("", f"  SIA now asks {model} for one word, to see that it answers. This uses a few of your tokens there",
                 f"  and takes {seconds} seconds at most.")
             failed = _store(k, program, {**section, "model": model, "limits": caps}, key, bool(there.names), seconds, network)
             if failed:
@@ -356,7 +356,7 @@ def _read(file) -> str:
 
 # ---------------------------------------------------------------- one word
 
-WAIT = "SIA needs no change for this. Try again later, or look at your plan at that service."
+WAIT = "SIA needs no change for this. Try again later, or look at your account at that service."
 
 
 def _refusal(k, config, program: str, role: str) -> agents.Unready | None:

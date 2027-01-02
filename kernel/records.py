@@ -27,7 +27,7 @@ STATUS_PLAIN = {
     "limit_reached": "reached a resource limit and stopped, waiting for you to resume or abandon it",
     "succeeded": "done",
     "failed": "failed",
-    "abandoned": "abandoned",
+    "abandoned": "given up",
     "waiting": "waiting for the decision maker's answer or approval (see `sia inbox`); no time is counted and nothing is spent while it waits",
 }
 

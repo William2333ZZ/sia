@@ -31,9 +31,11 @@ def person_reason(reason) -> bool:
 
 
 def reason_text(a: dict) -> str:
-    """A Run's reason as the person who decides reads it."""
-    reason = a.get("reason") or ""
-    return f"You stopped it.{reason.removeprefix(runs.BY_PERSON)}" if reason.startswith(runs.BY_PERSON) else reason
+    """A Run's reason as the person who decides reads it. An agent can have written it, unless the Run was stopped or given up."""
+    reason, them = a.get("reason") or "", "The decision maker "
+    if reason.startswith(runs.BY_PERSON):
+        return f"You stopped it.{reason.removeprefix(runs.BY_PERSON)}"
+    return f"You {reason.removeprefix(them)}" if runs.is_abandoned(a) and reason.startswith(them) else reason
 
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
@@ -330,10 +332,10 @@ def verdicts(k, attempts: list[dict], asked) -> dict[str, Verdict]:
 
 
 def shown(k, attempts: list[dict]) -> list[dict]:
-    """These records as a person reads them now: a stopped Run that carries on by itself says so (goes_on), not that it waits for
-    them."""
+    """These records as the person who decides reads them now: a stopped Run that carries on by itself says so (goes_on), not that it
+    waits for them, and what they did themselves is told to them as "you"."""
     seen = verdicts(k, attempts, ())
-    return [{**a, "goes_on": runs.is_stopped(a) and seen[a["id"]].by_itself} for a in attempts]
+    return [{**a, "goes_on": runs.is_stopped(a) and seen[a["id"]].by_itself, "reason": reason_text(a)} for a in attempts]
 
 
 # ====================================================================== `sia resume`

@@ -66,6 +66,11 @@ def marks(home: Path) -> tuple[tuple[Path, str, str], ...]:
     )
 
 
+def starts(home: Path) -> str:
+    """The command that has SIA work: the job's, where there is one, else the one that works in this terminal."""
+    return "sia service start" if unit(home).file.exists() else "sia serve"
+
+
 def held(home: Path) -> list[tuple[str, str]]:
     """The marks present now, as (who left it, how to lift it). Empty: the job may start serve."""
     return [(who, lift) for f, who, lift in marks(home) if f.exists()]
@@ -88,7 +93,7 @@ def held_back(argv: list[str]) -> str:
     if known.cmd != "serve" or not known.home:
         return ""
     why = held(Path(os.path.realpath(known.home)))
-    return "; ".join(f"The service did not start dispatch: {who} is still there. To keep it running again: {lift}." for who, lift in why)
+    return "; ".join(f"The service did not start SIA: {who} is still there. To keep it running again: {lift}." for who, lift in why)
 
 
 def its_end(home: Path, code: int) -> int:
@@ -105,7 +110,7 @@ def mark_stopped(k) -> str:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
-        return (f"Note: the \"stopped on purpose\" mark was not written ({e.__class__.__name__}). The service may bring dispatch back within a minute."
+        return (f"Note: the \"stopped on purpose\" mark was not written ({e.__class__.__name__}). The service may bring SIA back within a minute."
                 if installed else "")
     return ("SIA stays stopped, also after a restart of this computer. `sia service start` starts it again." if installed else "")
 
@@ -362,8 +367,8 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     kind = f"{SYSTEMS[system]}: {u.name}"
     if action in ("uninstall", "status") and not u.file.exists():
         return EXIT_OK, ("The service was not installed." if action == "uninstall" else
-                         "Service: not installed. `sia service start` installs it: the system's service manager starts "
-                         "dispatch, restarts it if it crashes, and starts it again when you log in.")
+                         "The service is not installed, so the system does not keep SIA running. `sia service start` has it do so, also "
+                         "after a crash and when you log in.")
     if action in ("start", "install"):
         asked = _left(k)
         try:
@@ -384,8 +389,8 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
             return EXIT_FAILED, "The service was not uninstalled: " + failed
         u.file.unlink(missing_ok=True)
         k.record.event("service_uninstalled", None, name=u.name)
-        return EXIT_OK, (f"The service is uninstalled ({kind}). The service manager no longer starts dispatch. If the dispatch it "
-                         "started was running, it has stopped too (a Run in progress stops part-way; `sia resume` carries it on).")
+        return EXIT_OK, (f"The service is uninstalled ({kind}): SIA does not start by itself any more. If the service ran it, it has "
+                         "stopped (a Run in progress stops part-way; `sia resume` carries it on).")
 
 
 def _start(k, u: Unit, kind: str, anew: bool, run, asked: int | None) -> tuple[int, str]:
@@ -446,13 +451,13 @@ def _start(k, u: Unit, kind: str, anew: bool, run, asked: int | None) -> tuple[i
 
 def _status(k, u: Unit, kind: str, state: str, detail: str) -> str:
     lines = [f"Service: installed ({kind}, definition file {u.file}).",
-             {"running": f"Service manager: dispatch is running ({detail}).",
-              "loaded": f"Service manager: loaded, dispatch is not running ({detail or 'no more information'}).",
-              "absent": "Service manager: not loaded. Run `sia service start` to load it."}[state]]
+             {"running": f"SIA runs in the background ({detail}).",
+              "loaded": f"SIA does not run in the background now ({detail or 'the system says no more'}).",
+              "absent": "SIA does not run in the background now. `sia service start` starts it."}[state]]
     for who, lift in held(k.home):
-        lines.append(f"Stopped on purpose: {who} is there, so the service will not bring dispatch back, not even after a "
+        lines.append(f"Stopped on purpose: {who} is there, so the service will not bring SIA back, not even after a "
                      f"restart. To keep it running again: {lift}.")
     if state != "running" and k.run_lock_held():
-        lines.append("A dispatcher the service did not start is running (started by hand, or restarted by the guard).")
+        lines.append("SIA runs, but the service did not start it: a person did, or the guard.")
     lines.append(f"Log: {u.log}")
     return "\n".join(lines)

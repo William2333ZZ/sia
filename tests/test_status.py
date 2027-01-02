@@ -82,7 +82,7 @@ class AsItHappens(ParallelCase):
             self.assertEqual(shown[status.WAITS][0], "sia approve 1  Approve this Order? #1 “Add a flag”")
             self.assertEqual(shown[""], ["4 things wait for you, no Run is at work, no Order is in line."])
             self.assertEqual(self.said("inbox").splitlines(), ["Waiting for you:", *("  " + line for line in shown[status.WAITS])])
-        self.said("approve", "1", "2", "3")
+        self.assertIn("\nSIA is not running, so nothing starts yet. `sia serve` starts it.\n", self.said("approve", "1", "2", "3"))
         with self.subTest("in line"):
             shown = parts(self.said("status"))
             self.assertEqual(shown[status.IN_LINE], ["#1  “Add a flag”", "#2  “Break it”", "#3  “Paint it”"])
@@ -296,9 +296,12 @@ class Idle(MadeUp):
     def test_what_gives_sia_work(self):
         self.running()
         self.config(github={"kind": "fake", "repo": "you/my-sia"})
-        self.assertIn("Nothing is going on. Open an issue in you/my-sia on GitHub, then say yes", self.shown())
+        self.assertIn("SIA is running and has nothing to do. Open an issue in you/my-sia on GitHub, then say yes", self.shown())
         self.config(picking={"enabled": True})
-        self.assertIn("Nothing is going on. SIA picks its next work by itself. Open an issue in ", self.shown())
+        self.assertIn("SIA is running and has nothing to do. SIA picks its next work by itself. Open an issue in ", self.shown())
+        gates.pause(self.k, "a demo today")
+        self.assertIn("SIA is running, and nothing is at work. ", self.shown())
+        gates.end_pause(self.k)
         self.config(github={"kind": "local"}, projects={"my-app": {"repo": "local/my-app", "branch": "main", "check": ["true"]}})
         self.assertIn("Write an Order with `sia order add --project my-app --title", " ".join(self.shown().split()))
         shop = {"repo": "ann/shop", "branch": "main", "check": ["true"]}
@@ -310,6 +313,31 @@ class Idle(MadeUp):
             with self.subTest(says):
                 self.config(github={"kind": "local"}, projects=projects)
                 self.assertIn(says, " ".join(self.shown().split()))
+
+
+    def test_a_yes_while_sia_changes_to_another_kernel(self):
+        """Nobody holds its lock for about a second then, and the Order starts all the same."""
+        self.config()
+        n, heart = self.home.gh.create_issue("Add a flag", "Acceptance: it works."), self.home.kernel / "state" / "dispatcher-heartbeat"
+        heart.parent.mkdir(exist_ok=True)
+        heart.touch()
+        self.assertEqual(self.k.approve([n], starts="sia serve"), (0, f"#{n} approved and locked."))
+
+
+class Lately(MadeUp):
+    def test_how_each_order_ended(self):
+        """An Order that was worked on twice stands there once, and one for which nothing had to change does not look like any other."""
+        self.run_on(6, status="failed", reason="The decision maker is to choose a name first.")
+        unchanged = self.run_on(7, status="succeeded", phase="done")
+        self.k.record.event("no_candidate", unchanged["id"], version=3)
+        self.run_on(5, status="abandoned", reason="The decision maker dropped #5.")
+        self.assertEqual([row.split("  ")[-1].strip() for row in self.part(status.ENDED)],
+                         ["given up, 1 min ago", "done without a change, 1 min ago", "failed, 1 min ago"])
+        self.assertIn("\n- Result: given up\n- Note: You dropped #5.\n", status.one(self.k, "5")[1])
+        self.assertIn("\n- Note: The decision maker is to choose a name first.\n", status.one(self.k, "6")[1])
+        self.run_on(5, status="succeeded", phase="done")
+        self.assertEqual([(row.split()[0], row.split("  ")[-1].strip()) for row in self.part(status.ENDED)],
+                         [("#5", "done, 1 min ago"), ("#7", "done without a change, 1 min ago"), ("#6", "failed, 1 min ago")])
 
 
 class Waits(MadeUp):

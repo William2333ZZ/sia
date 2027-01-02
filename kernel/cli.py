@@ -421,7 +421,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "tidy":
         code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":
-        code, report = kernel.approve(args.numbers, args.note)
+        code, report = kernel.approve(args.numbers, args.note, service.starts(kernel.home))
     elif args.cmd in supply.LOGINS:
         code, report = model_login.sign_in(kernel, args.cmd)
     elif args.cmd == "switch-kernel":

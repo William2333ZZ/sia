@@ -180,7 +180,7 @@ class Opens(Case):
         link = re.search(LINK, out)[0]
         self.until(self.browsed.exists)
         self.assertEqual(self.opened(), [link])
-        self.assertIn("SIA goes on", out)
+        self.assertIn("The page is closed. SIA works without it too.", out)
         (page,) = self.pages()
         self.assertEqual((page["--home"], page["--sia"]), (str(self.home), str(REPO / "bin" / "sia")))
         first, last = map(int, page["--ports"].split("-"))
@@ -631,6 +631,8 @@ class AtTheEndOfTheDemo(Case):
         self.assertEqual(page["--home"], str(root / "sia-home"))
         self.assertIn(root, Path(page["--state"]).parents)
         self.until(self.browsed.exists)
+        self.assertEqual([x.removeprefix("^C") for x in out.splitlines()[-2:]],
+                         ["The page is closed. SIA works without it too.", "Nothing of the demo runs any more."])
 
     def test_a_no_a_ctrl_c_and_a_page_that_cannot_open_leave_the_demo_done(self):
         for answer in ("n", "\x03"):
@@ -638,6 +640,8 @@ class AtTheEndOfTheDemo(Case):
         shutil.rmtree(self.github)
         _, out = self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", "y")])
         self.assertIn("could not be downloaded", out)
+        self.assertNotIn("The page is closed", out)
+        self.assertNotIn("Nothing of the demo runs any more", out)
         self.assertEqual(self.pages(), [])
 
     def test_a_script_is_not_asked_even_in_a_terminal(self):

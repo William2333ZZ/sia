@@ -32,7 +32,7 @@ COMMAND_LINES = 14  # a Held up row with a command gets this many lines, so the 
 UNREADABLE = (limits.ConfigError, decision.Damaged, OSError, ValueError)
 BY_ITSELF = "wait"      # stands where a command would, when SIA goes on without one
 FIX_CONFIG = "edit config.json"
-_LOGGED = tuple(f'"{x}"'.encode() for x in ("attempt_started", "attempt_resumed", "attempt_ended", "call_started",
+_LOGGED = tuple(f'"{x}"'.encode() for x in ("attempt_started", "attempt_resumed", "attempt_ended", "call_started", "no_candidate",
                                             "github_unavailable", "github_back", "serve_started", "work_picked"))
 
 
@@ -61,6 +61,7 @@ class Facts:
     to_bring_in: Part  # finished, and not in the person's folder yet
     advice: str     # how to give SIA work
     allowed: str = ""  # what the person lets projects do that is closed otherwise, and how to end it
+    running: bool = False
 
 
 def screen(k, columns: int) -> str:
@@ -73,7 +74,7 @@ def gather(k) -> Facts:
     k.runs.recover()
     home = _Home(k)
     return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately, _to_bring_in)), _advice(home),
-                 projects.packages_said(k))
+                 projects.packages_said(k), home.running)
 
 
 def _part(read: Callable[[_Home], Iterator[Row]], home: _Home) -> Part:
@@ -96,6 +97,7 @@ class _Log:
     began: dict[str, float] = field(default_factory=dict)   # when each Run last started or went on
     ended: dict[str, float] = field(default_factory=dict)
     station: dict[str, str] = field(default_factory=dict)   # where each Run's work stands, until its checks
+    unchanged: set[str] = field(default_factory=set)        # the Runs that had nothing to change
     github_away: float | None = None                        # since when SIA cannot reach GitHub
 
     @classmethod
@@ -120,6 +122,8 @@ class _Log:
             self.station.pop(run, None)
         elif kind == "attempt_ended":
             self.ended[run] = at
+        elif kind == "no_candidate":
+            self.unchanged.add(run)
         elif kind == "call_started":
             self.station[run] = e.get("station") or _STATIONS.get(e.get("role"), "")
         elif kind != "github_unavailable":
@@ -340,8 +344,11 @@ def _undispatched(home: _Home, at: tuple[str, int]) -> str:
 
 def _lately(home: _Home) -> Iterator[Row]:
     ended = [a for a in home.attempts if runs.is_finished(a) and not runs.unfinished(a) and a.get("kind") != picking.KIND]
-    for a in sorted(ended, key=lambda a: (home.log.ended.get(a["id"], 0.0), a["number"]), reverse=True)[:LATELY]:
-        how = "done" if runs.is_succeeded(a) else "failed" if runs.is_failed(a) else "given up"
+    last: dict = {}  # of each Order only the last Run
+    for a in sorted(ended, key=lambda a: (home.log.ended.get(a["id"], 0.0), a["number"]), reverse=True):
+        last.setdefault(desks.where(a) or a["id"], a)
+    for a in list(last.values())[:LATELY]:
+        how = f"done{' without a change' if a['id'] in home.log.unchanged else ''}" if runs.is_succeeded(a) else runs.status_plain(a)
         project, at = a.get("project") or {}, home.log.ended.get(a["id"])
         pr = "repo" in project and not desks.is_here(project["repo"]) and project.get("pr")
         yield Row(desks.show(a) or f"Run {a['number']}", _title(a), ", ".join(
@@ -409,8 +416,7 @@ def _not_running(home: _Home) -> Iterator[Row]:
         yield Row("sia doctor", f"{k.config.NO_RUN}: {limits.refusal_reason(e)}")
         return
     if not home.running:
-        starts = "sia service start" if service.unit(k.home).file.exists() else "sia serve"
-        yield Row(starts, f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
+        yield Row(service.starts(k.home), f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
 
 
 def _guard_looked(k) -> float | None:
@@ -620,7 +626,10 @@ def _shared(parts: dict[str, list[list[str]]], room: int) -> dict[str, list[list
 def _sentence(facts: Facts) -> str:
     counted = (facts.waiting, facts.at_work, facts.line)
     if not any(p.rows or p.unknown for p in counted):
-        return f"Nothing is going on. {facts.advice}".strip()
+        idle = ("Nothing is going on" if not facts.running else
+                "SIA is running, and nothing is at work" if facts.trouble.rows or facts.trouble.unknown else
+                "SIA is running and has nothing to do")
+        return f"{idle}. {facts.advice}".strip()
     said = [("at least " if part.unknown else "") + (one if len(part.rows) == 1 else many.format(len(part.rows))) if part.rows else
             unknown if part.unknown else none
             for part, unknown, none, one, many in zip(
@@ -750,7 +759,7 @@ def _waits_again(home: _Home, a: dict) -> list[str]:
 
 
 def _run_text(home: _Home, a: dict) -> str:
-    said = {**resuming.shown(home.k, [a])[0], "reason": resuming.reason_text(a)}
+    said = resuming.shown(home.k, [a])[0]
     if not runs.in_work(a):
         return attempt_text(said)
     began, stands, d = home.log.began.get(a["id"]), _stands_at(a, home.log.station.get(a["id"], "")), doing.now(a, agents.STEPS)

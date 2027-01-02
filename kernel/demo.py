@@ -230,8 +230,8 @@ def _offer_page(home: Path) -> None:
         yes = _yes("Open it now? The page comes from GitHub the first time, and is kept in ~/.sia-open. [y/n] ")
     except (EOFError, KeyboardInterrupt):
         return say("")
-    if yes:
-        console.run(home)
+    if yes and console.run(home) == runs.EXIT_OK:
+        say("Nothing of the demo runs any more.")
 
 
 def _yes(question: str) -> bool:
