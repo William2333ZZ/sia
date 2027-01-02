@@ -106,6 +106,8 @@ class Completes(Case):
         self.assertEqual(sorted(STAGES, key=out.index), list(STAGES))
         self.assertIn('+VERSION = "1.0"', out)
         self.assertRegex(out, r"\n  \S*python\S* .*bin/sia'? start\n")
+        self.assertIn(demo.HOW_IT_WENT, out)
+        self.assertTrue((REPO / ".github/ISSUE_TEMPLATE" / demo.HOW_IT_WENT.rpartition("template=")[2]).is_file())
         self.nothing_of_theirs_was_touched()
 
         (root,) = self.temp.iterdir()
@@ -136,6 +138,7 @@ class ABadChange(Case):
         self.assertIn("failed with exit code 1", out)
         (root,) = self.temp.iterdir()
         self.assertIn(f"rm -rf {shlex.quote(str(root))}", out)
+        self.assertIn(demo.HOW_IT_WENT, out)
         main = subprocess.run(["git", "-C", str(root / "sia-home/kernel/state/projects/my-app/local.git"), "ls-tree",
                                "--name-only", "main"], capture_output=True, text=True).stdout
         self.assertEqual(main.split(), ["app.py", "test_app.py"])

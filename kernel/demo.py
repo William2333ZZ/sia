@@ -54,6 +54,7 @@ class App(unittest.TestCase):
 '''}
 TITLE = "Add a --version flag"
 ORDER = "Make `python3 app.py --version` print 1.0. Done when a test covers it.\n"
+HOW_IT_WENT = "https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml"  # the form is in .github/ISSUE_TEMPLATE/
 CHANGED = {
     "app.py": '''import sys
 
@@ -147,7 +148,8 @@ def main(argv: list[str]) -> int:
     except Failed:
         keep = True
         say("", f"The demo did not finish. The end of {root / 'demo.log'}:", "",
-            *(root / "demo.log").read_text(errors="replace").splitlines()[-25:], "", f"Remove its files: {_removal(root)}")
+            *(root / "demo.log").read_text(errors="replace").splitlines()[-25:], "", f"Remove its files: {_removal(root)}", "",
+            "Please say what happened, with these last lines, so that it can be repaired. Everybody can read it:", f"  {HOW_IT_WENT}")
         return runs.EXIT_FAILED
     finally:
         if not keep:
@@ -204,7 +206,9 @@ def _play(root: Path, yes: bool) -> bool:
         "To see it in your browser:", f"  {doctor.sia(home, 'open')}", "",
         f"For work on your own project you need {supply.program(supply.FIRST).plain} and a model for it. This sets both up, "
         "one question at a time:",
-        f"  {doctor.sia(None, 'start')}")
+        f"  {doctor.sia(None, 'start')}", "",
+        "How did it go? A few words help the next person, also when all went well. Everybody can read them:",
+        f"  {HOW_IT_WENT}")
     return True
 
 
