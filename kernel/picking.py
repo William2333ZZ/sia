@@ -126,6 +126,7 @@ BODY_LEFT_OUT = "(followups.md reached its size cap: the Kernel did not hand in 
 COMMENTS_INCOMPLETE = "(This Order has too many comments for the Kernel to read them all: the latest few may be missing above.)"
 NONE = "(none)"
 KERNEL_REJECTION_CHARS = 500  # at most this many characters of why a Kernel candidate was refused, in recent-runs.md
+MAX_JUDGED = 100         # the last changes that Review judged, in recent-runs.md: in fewer, a fault that keeps coming back is hard to see
 MUST_BE_A_PERSON = ("the Kernel (a mention counts), raising limits or permissions, publishing, credentials, deleting data, "
                     "money or accounts, repository visibility")
 
@@ -473,6 +474,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
             lines += ["  Why the Kernel candidate was refused (quoted):", f"  > {brief(why, KERNEL_REJECTION_CHARS)}"]
     if not ended:
         lines.append("(no Run has ended yet)")
+    lines += _turned_down([x for x in reversed(ended) if not x.get("project")])
     earlier = [(r, x) for x in _rounds(attempts) for r in _results(x)]
     if earlier:
         lines += ["", "# Drafts picking proposed before (newest first)", ""]
@@ -551,6 +553,20 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     if not claims:
         lines.append(NONE)
     (out / "carry-over.md").write_text("\n".join(lines) + "\n")
+
+
+def _turned_down(newest_first: list[dict]) -> list[str]:
+    """Each time that Review turned a change down and why, and how many changes passed at each look. One Run shows only its own fault; what
+    keeps coming back in SIA's work shows over many. The work for a project is left out: an Order for SIA itself can be public."""
+    judged = [(x, said) for x in newest_first if (said := review_copy.verdicts(x))][:MAX_JUDGED]
+    down = [(x, n, one) for x, said in judged for n, one in enumerate(said, 1) if one["verdict"] != "pass"]
+    if not down:
+        return []
+    looks = [[said[n]["verdict"] == "pass" for _, said in judged if len(said) > n] for n in range(max(len(said) for _, said in judged))]
+    return ["", f"# What Review turned down in the last {len(judged)} changes that it judged (newest first)", "",
+            "Passed: " + ", ".join(f"at look {n} {sum(passed)} of {len(passed)}" for n, passed in enumerate(looks, 1)) + ".",
+            *(f"- Run {x['number']}, look {n} ({runs.status_plain(x)} in the end): {brief(str(one.get('why') or one.get('report') or '(no reason)'), 200)}"
+              for x, n, one in down)]
 
 
 def _quoted(text: str, limit: int) -> str:
