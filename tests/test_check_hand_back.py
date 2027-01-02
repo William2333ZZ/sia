@@ -1,8 +1,9 @@
 """A project's check failed: it goes back to the implementer to fix, and fails only at the cap (ADR-0030)."""
 
 import unittest
+from pathlib import Path
 
-from kernel import project_flow
+from kernel import candidate_checks, project_flow
 from tests.linux_pretend import pretend_linux
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_projects import Case
@@ -52,6 +53,43 @@ class HandedBack(Case):
                 "turns": [{"result": {"verdict": "fail", "report": "no good"}, "write_files": note}]}}})
         self.assertNotEqual(a["status"], "succeeded")
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
+
+
+    def test_the_reason_names_the_test_that_failed(self):
+        test = ("import unittest\n\n\nclass Page(unittest.TestCase):\n    def test_the_mint_tea_has_its_price(self):\n"
+                "        self.assertIn('Mint tea, 2.80', 'Mint tea, 3.10')\n")
+        a = self.run_with(impl_writes({"test_page.py": test}), check="python3 -m unittest")
+        self.assertIn("FAIL: test_the_mint_tea_has_its_price", a["reason"])
+        self.assertIn('File "test_page.py", line 6', a["reason"])
+        self.assertIn("AssertionError: 'Mint tea, 2.80' not found in 'Mint tea, 3.10'", a["reason"])
+        self.assertIn("FAILED (failures=1) (sent back to Implement 2 times", a["reason"])
+
+
+class LastWords(unittest.TestCase):
+    """What the reason keeps of what a check printed."""
+
+    def of(self, *lines, folder="/w/a-7-verify/impl"):
+        return candidate_checks.last_words("\n".join(lines), Path(folder))
+
+    def test_lines_that_say_nothing_are_left_out_and_paths_begin_at_the_project(self):
+        self.assertEqual(self.of(".F.", "=" * 70, "FAIL: test_a (test_page.Page.test_a)", "-" * 70, "Traceback (most recent call last):",
+                                 '  File "/w/a-7-verify/impl/test_page.py", line 6, in test_a', "    ~~~~^^^^", "AssertionError: 1 != 2", "", "-" * 70, "Ran 3 tests in 0.001s", "", "FAILED (failures=1)", ""),
+                         '.F. FAIL: test_a (test_page.Page.test_a) File "test_page.py", line 6, in test_a AssertionError: 1 != 2 Ran 3 tests in 0.001s FAILED (failures=1)')
+        self.assertEqual([self.of(), self.of("", "-----", "^^^")], ["", ""])
+
+    def test_the_end_is_kept_and_a_long_line_does_not_push_the_others_out(self):
+        page = "AssertionError: 'Mint' not found in '<html>" + "<li>Assam</li>" * 400
+        said = self.of(*(f"test {n} passed" for n in range(500)), "FAIL: test_mint", page, "FAILED (failures=1)")
+        self.assertTrue(said.endswith("…  FAILED (failures=1)".replace("  ", " ")), said)
+        self.assertIn("FAIL: test_mint AssertionError: 'Mint' not found in '<html><li>Assam</li>", said)
+        self.assertLessEqual(len(said), 600)
+        self.assertNotIn("test 400 passed", said)
+        self.assertEqual(self.of("x" * 5000), "x" * 160 + "…", "one line alone is never lost")
+
+    def test_no_colour_and_no_key_gets_into_it(self):
+        key = "-----BEGIN PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" * 20 + "-----END PRIVATE KEY-----"
+        self.assertEqual(self.of(key, "\x1b[31m\u2716 shows the price\x1b[0m\x07", "GITHUB_TOKEN=abcdef123456", f"  at {Path.home()}/tools/run.js:3"),
+                         "[looks like a key, wiped] \u2716 shows the price GITHUB_[looks like a key, wiped] at ~/tools/run.js:3")
 
 
 class Quoted(unittest.TestCase):

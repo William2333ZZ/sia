@@ -248,11 +248,13 @@ class ModelServiceDown(Case):
         def outage(n: int) -> bool:
             gate = gates.paused(self.k, types.SimpleNamespace(pause_after_failures=n), None)["fake"]
             self.assertEqual("Dispatch reopens by itself" in gates.text(gate), gate.outage, "what a person has to do")
+            self.assertEqual("or stopped without their model service" in gate.why, gate.outage)
             return gate.outage
         self.ends(runs.Finished.failed("error"))
         self.assertFalse(outage(1))
         self.ends(runs.Paused.for_model("the service was not there"))
         self.assertFalse(outage(1), "closed before the outage: a person opens it")
+        self.assertIn("(Runs 1) all failed. Work", gates.text(gates.paused(self.k, types.SimpleNamespace(pause_after_failures=1), None)["fake"]))
         self.assertTrue(outage(2))
         gates.mark_exhausted(self.k, "fake", {"id": "a-0001"}, "used up", time.time() + 60)
         self.assertFalse(outage(2), "a plan limit is no outage")

@@ -19,6 +19,9 @@ On `master` since 0.4.0:
   failed, and the answer was lost. In the same way such files could undo a change that Review had passed.
 - When a change to a project is sent back, because the project's check fails with it for example, and the builder then takes all of it
   out, the Order stays open as failed, and you read what the builder said. Before, SIA could close it as done.
+- When the check of your project fails, SIA tells you which test failed and why. Before, it kept only the last five lines of what the
+  check printed, and with many programs these say no more than how many tests failed. And when several pieces of work failed in a row,
+  SIA no longer adds that they may have lost their model service, unless one of them did.
 - The trial of a new Kernel no longer goes on without an end. The guard did not count the Runs that the new Kernel started before
   the guard's next look, and the next change to the Kernel waited. `sia status` names the command that renews the guard in your SIA.
 - SIA's note on an Order that names files of the Kernel says that it names them. Before, it said that the Order asks to change
