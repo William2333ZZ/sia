@@ -32,6 +32,9 @@ On `master` since 0.4.0:
 - A restart soon after such an outage no longer leaves SIA standing. When the outage had hit five pieces of work, they could wait for
   the pause of new work to end, while that pause waited for one of them to be done. Only `sia unpause` helped. And when the same
   work fails for good once the service is back, SIA tells you that the pause now waits for you. Before, it said nothing more.
+- When your computer sleeps or changes its network in the middle of a request to your model service, the work goes on soon after. Most
+  often SIA notices within a quarter of a minute that the connection is gone. Before, it waited up to ten minutes for an answer that
+  never came.
 - When SIA starts again after a crash, it knows the work again whose change is just going in. Before, the next stop did not wait for
   it. When the system stopped SIA while that change was still going in, such work could wait for your `sia resume` as if you had
   stopped it.

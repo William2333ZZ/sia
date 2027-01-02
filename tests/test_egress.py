@@ -9,6 +9,7 @@ One command reruns it: python3 -m unittest tests.test_egress -v
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -376,6 +377,31 @@ class Relayed(unittest.TestCase):
     def test_a_path_too_long_for_a_socket_is_refused(self):
         with self.assertRaises(OSError):
             egress.Relay((HOST,), None).start(str(self.dir / ("x" * 120)))
+
+
+class NobodyThere(unittest.TestCase):
+    """The other end of a connection is gone, and nobody said so: a computer that slept hears nothing of what was said meanwhile."""
+
+    def test_this_system_asks_a_silent_other_end_whether_it_is_still_there(self):
+        with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()) as s:
+            self.assertIs(egress.watched(s), s)
+            after = getattr(socket, "TCP_KEEPIDLE", None) or socket.TCP_KEEPALIVE
+            self.assertTrue(s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE))
+            self.assertEqual([s.getsockopt(socket.IPPROTO_TCP, x) for x in (after, socket.TCP_KEEPINTVL, socket.TCP_KEEPCNT)], [15, 15, 9])
+
+    def test_a_connection_that_is_over_already_is_left_to_who_reads_it(self):
+        s = socket.socket()
+        s.close()
+        self.assertIs(egress.watched(s), s)
+
+    def test_neither_the_gateway_nor_the_relay_waits_for_it(self):
+        alone = ["unshare", "--user", "--map-root-user", "--net"]
+        if sys.platform != "linux" or subprocess.run([*alone, "ip", "link", "set", "lo", "up"], capture_output=True).returncode:
+            self.skipTest("this system gives a test no network of its own")
+        r = subprocess.run([*alone, sys.executable, "-B", "-m", "tests.dead_end"], cwd=Path(__file__).parent.parent, capture_output=True,
+                           text=True, timeout=120)
+        gave_up = json.loads(r.stdout or "null")
+        self.assertEqual(gave_up and [x for x, seconds in gave_up.items() if seconds is None], [], (gave_up, r.stderr[-2000:]))
 
 
 class Boot(unittest.TestCase):
