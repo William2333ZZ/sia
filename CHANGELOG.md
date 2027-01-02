@@ -113,6 +113,24 @@ On `master` since 0.4.0:
 - When you approve an Order while SIA is not running, `sia approve` says so and gives the command that starts it.
 - `install.sh --remove` gives the whole command to type first when a service still starts SIA. At its end it names what SIA's page
   left on your computer.
+- SIA's page asks what SIA should do for you when you have just connected a project. Before, it showed empty charts. **Open the
+  Folder** shows your folder in the computer's file manager, and under each finished issue stands what is so now.
+- Today says when a finished change waits for your click. Before, it said "nothing waits for you", and **Tell Me When Something
+  Waits** told you nothing of it. Today also offers that once, while something of yours is at work.
+- When finished work goes back to the builder, the page says why: another change went in at the same place, or a check did not pass.
+  Before, it could say "Sent back by Review" of work that Review had passed.
+- The page calls an issue "Stopped" or "Kept for later" when you stopped or kept it, and "Does not fit" when its change does not fit
+  your folder any more. Before, it said "Suggested" and "Ready". The name of an issue no longer breaks off in the middle of a word.
+- A project's page shows its worktrees right below what waits for you: the copies that SIA works in, with what happens in each, how
+  many files are different and which branch it will be on GitHub, and your own, with the branch of each and what your main branch does
+  not have yet. What is in there already is folded away. Before, SIA's had no word on a branch, and with many of your own you had to
+  ask for the rest of the list to see them.
+- When something did not work, the page says why in plain words. It also says when files in your folder were changed by hand, and
+  which of your own words the last try had. Before, each new try gave the same line of a program's output back.
+- Where SIA leaves a pull request on GitHub to you, the page says whether it still merges and what the repository's own checks say of
+  it, with the names of those that failed. Before, you had to look on GitHub before you merged it.
+- Before you stop SIA, the page says that you can leave it on. While your computer sleeps the work waits and then goes on, and SIA
+  costs nothing while there is nothing to do.
 - SIA's page no longer warns of "fatal: not a git repository" where you installed SIA with the line in the README. Nothing was wrong
   there.
 - At its end `sia demo` asks how it went, with the address of a short form on GitHub. Nothing is sent by itself.
