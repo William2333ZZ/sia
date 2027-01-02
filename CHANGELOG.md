@@ -109,6 +109,7 @@ On `master` since 0.4.0:
   left on your computer.
 - SIA's page no longer warns of "fatal: not a git repository" where you installed SIA with the line in the README. Nothing was wrong
   there.
+- At its end `sia demo` asks how it went, with the address of a short form on GitHub. Nothing is sent by itself.
 
 ## 0.4.0 (2026-12-31)
 
