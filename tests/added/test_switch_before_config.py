@@ -64,7 +64,7 @@ class Case(unittest.TestCase):
         cfg, _ = self.k.config.startable(self.k)
         self.dm = Dm()
         self.pool = parallel.Pool(
-            self.k, object(), self.dm, [], True, cfg, conf=parallel.InUse(self.k, cfg), queues=None, keeping=None,
+            self.k, object(), self.dm, True, cfg, conf=parallel.InUse(self.k, cfg), queues=None, keeping=None,
             resumer=None, adopted={}, touched=[])
         self.addCleanup(parallel.InUse.over, self.k)
         mock.patch.object(kernels, "reexec", side_effect=self.gone).start()

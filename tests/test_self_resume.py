@@ -12,7 +12,10 @@ import json
 import os
 import shutil
 import signal
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime
@@ -20,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import parallel, resuming, supervisor
+from kernel import desks, order_moves, parallel, processes, publish, resuming, runs, seats, supervisor, workflow_host
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
@@ -466,6 +469,259 @@ class OneStart(Case):
         self.race("resume")
 
 
+class ToldToGoOn(Case):
+    """A person stopped a Run and then had it go on. What ends before the Run's new process has it takes nothing of their word away."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.interrupted("stop")
+        self.assertEqual(self.run_()["stop_kind"], "person")
+        self.k, self.sent = self.kernel(), []
+
+    def dispatcher(self) -> parallel.Pool:
+        k = self.k
+        return parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
+
+    def dies_at_first(self, real=parallel._spawn):
+        """The first process that is sent to the Run ends before it has it."""
+        def spawn(k, attempt_id, action, token=None):
+            self.sent.append(action)
+            return subprocess.Popen([sys.executable, "-c", ""]) if len(self.sent) == 1 else real(k, attempt_id, action, token)
+        return mock.patch.object(parallel, "_spawn", spawn)
+
+    def goes_on(self, pool: parallel.Pool) -> None:
+        """Without another word of theirs."""
+        till = time.monotonic() + 120
+        while self.run_()["status"] != "succeeded" and time.monotonic() < till and (pool.tick() or True):
+            pass
+        for p in pool.workers.values():
+            p.wait(60)
+        self.assertEqual((self.run_()["status"], self.run_()["resumes"]), ("succeeded", 1), self.run_()["reason"])
+        self.assertEqual(self.sent, ["resume"] * 2, "the process that died, and one more")
+        self.assertEqual(len(self.home.events("resume_requested")), 1, "they said it once")
+
+    def test_its_process_dies_at_the_start(self):
+        with self.dies_at_first():
+            pool = self.dispatcher()
+            self.assertEqual(parallel.request_resume(self.k, 1)[0], 0)
+            self.goes_on(pool)
+        self.assertEqual(self.causes(), [("crash", 1)])
+
+    def test_the_dispatcher_dies_with_it(self):
+        with self.dies_at_first():
+            parallel.request_resume(self.k, 1)
+            self.dispatcher().tick()
+            self.assertEqual(self.sent, ["resume"])
+            self.assertNotIn("Waits for you", self.home.sia("status").stdout)
+            self.goes_on(self.dispatcher())
+        self.assertEqual(self.causes(), [], "it was never begun, so this is no second try")
+
+    def test_the_sia_resume_that_works_on_it_dies_with_it(self):
+        """With SIA not running `sia resume` carries the Run on itself."""
+        with self.dies_at_first():
+            with mock.patch.object(parallel.Pool, "run", lambda pool: (pool.tick(), "killed here")):
+                parallel.resume(self.k, self.k.config.startable(self.k)[0], 1)
+            self.assertEqual(self.sent, ["resume"])
+            self.goes_on(self.dispatcher())
+
+    def test_it_is_started_once_for_each_word(self):
+        """Whatever its process does with it: that of an older Kernel knows nothing of the word."""
+        for ending in (runs.Paused.limit_reached("Its time is over."), runs.Paused.stopped()):
+            with self.subTest(ending.reason):
+                self.sent.clear()
+                left = []
+
+                def spawn(k, attempt_id, action, token=None):
+                    self.sent.append(action)
+                    a = k.runs.take_up(attempt_id, action)
+                    left.extend(pool.requested())
+                    resuming.request(k, [a])  # typed again just now: it goes on already
+                    k.runs.end_segment(a, ending)
+                    return subprocess.Popen([sys.executable, "-c", ""])
+                with mock.patch.object(parallel, "_spawn", spawn):
+                    pool = self.dispatcher()
+                    self.assertEqual(parallel.request_resume(self.k, 1)[0], 0)
+                    for _ in range(5):
+                        pool.tick()
+                self.assertEqual((self.sent, left), (["resume"], []))
+
+    def test_one_typed_just_as_the_run_goes_on_by_itself(self):
+        """A process takes the Run up after `sia resume` read that it is paused. Either way it goes on once."""
+        a, took, get = self.run_(), [], self.k.runs.get
+        worker = threading.Thread(target=lambda: took.append(supervisor.Kernel(self.home.path).runs.take_up("a-0001", "resume")))
+
+        def read(attempt_id):
+            a = get(attempt_id)
+            worker.start()
+            worker.join(0.5)
+            return a
+        with mock.patch.object(self.k.runs, "get", read):
+            resuming.request(self.k, [a])
+        worker.join(30)
+        self.k.runs.end_segment(took[0], runs.Paused.limit_reached("Its time is over."))
+        self.assertEqual(resuming.requested(self.k), [])
+
+    def test_with_no_place_for_it_sia_resume_waits(self):
+        """After a crash its seat may be kept for a while for a process that never comes."""
+        tries = []
+        with mock.patch.object(seats.Counted, "resume_seat", lambda room, a: tries.append(a["id"]) or (0 if len(tries) > 2 else None)):
+            code, said = parallel.resume(self.k, self.k.config.startable(self.k)[0], 1)
+        self.assertEqual((code, self.run_()["status"], tries), (0, "succeeded", ["a-0001"] * 3), said)
+
+    def test_stopping_sia_takes_it_back(self):
+        """Also while the Run still waits for its place. One that had got a place waits for their word then, and nobody sees the difference."""
+        def signalled(by: int) -> None:
+            with mock.patch.object(self.k, "signalled", by):
+                self.assertTrue(self.dispatcher().stop())
+            self.k.stop_switch.unlink()
+        for how, stops, left in (("sia stop", lambda: self.home.sia("stop"), []), ("Ctrl-C", lambda: signalled(signal.SIGINT), []),
+                                 ("the system stops it", lambda: signalled(signal.SIGTERM), ["a-0001"])):
+            with self.subTest(how):
+                parallel.request_resume(self.k, 1)
+                self.assertEqual(resuming.requested(self.k), ["a-0001"])
+                stops()
+                self.assertEqual(resuming.requested(self.k), left)
+                self.assertEqual("Waits for you" in self.home.sia("status").stdout, not left)
+
+    def test_one_that_dies_while_they_stop_sia(self):
+        """It had no time to say why it ended, so the next look at it calls that a crash. That they stopped it stands in the log alone."""
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.kill)
+        self.k.runs.save(processes.name(self.k.runs.take_up("a-0001", "resume"), "supervisor_pid", process.pid))
+
+        def dies(asked, going):
+            process.kill()
+            process.wait()
+            return True
+        with mock.patch.object(self.k, "see_stopped", dies):
+            self.assertEqual(self.k.stop()[0], 0)
+        self.assertIn("sia resume 1", self.home.sia("status").stdout)
+        self.assertEqual(self.run_()["stop_kind"], "crash")
+
+    def test_the_list_of_an_older_kernel_goes(self):
+        """That one would start the Run after a way back, although the person has stopped it since."""
+        old = self.k.kernel_dir / "state" / "resume-requests.json"
+        old.write_text('["a-0001"]')
+        self.serve(expect=3)
+        self.assertEqual((old.exists(), self.run_()["status"]), (False, "stopped"))
+
+    def test_a_hold_takes_it_back(self):
+        parallel.request_resume(self.k, 1)
+        self.assertEqual(order_moves.command(self.k, "hold", self.run_()["item"]["number"])[0], 0)
+        with self.dies_at_first():
+            self.dispatcher().tick()
+        self.assertEqual(self.sent, [])
+
+    def test_a_hold_while_its_process_is_on_its_way(self):
+        """That process takes the Run up just as the hold is written down, and lets go of it in its first step. Until then the record
+        says that it has the Run."""
+        n, halt, goes_on = self.run_()["item"]["number"], order_moves._halt, order_moves._goes_on
+        for where in ("before it is written", "while it is written"):
+            with self.subTest(where):
+                self.record(status="stopped", supervisor_pid=None)
+                parallel.request_resume(self.k, 1)
+                took, halted = [], []
+                worker = threading.Thread(target=lambda: took.append(self.k.runs.take_up("a-0001", "resume")))
+
+                def comes(result, now):
+                    if now:
+                        worker.start()
+                        worker.join(0.5)
+                    return result
+                with mock.patch.object(order_moves, "_halt", lambda *a: comes(halt(*a), halted.append(1) or where.startswith("before"))), \
+                        mock.patch.object(order_moves, "_goes_on", lambda *a: comes(goes_on(*a), halted and where.startswith("while"))):
+                    code, said = order_moves.command(self.k, "hold", n)
+                worker.join(30)
+                self.assertEqual(code, 0, said)
+                self.assertEqual((took[0]["id"], self.run_()["status"], self.run_()["supervisor_pid"]), ("a-0001", "running", os.getpid()))
+
+
+class GivenUp(Case):
+    """A person gives up a Run that SIA would carry on by itself."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.interrupted("crash")
+        self.status()  # recorded: a crash, due now
+        self.k, self.sent = self.kernel(), []
+
+        def spawn(k, attempt_id, action, token=None):
+            self.sent.append((attempt_id, action))
+            return subprocess.Popen([sys.executable, "-c", ""])
+        sends = mock.patch.object(parallel, "_spawn", spawn)
+        sends.start()
+        self.addCleanup(sends.stop)
+
+    def dispatcher(self) -> parallel.Pool:
+        k = self.k
+        return parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
+
+    def test_nothing_carries_it_on_while_its_pull_request_is_closed(self):
+        pool, took = self.dispatcher(), []
+
+        def closed(*_):
+            pool.tick()
+            took.append(self.k.runs.take_up("a-0001", "resume"))  # a process that was on its way to it already
+        with mock.patch.object(publish, "closed", closed):
+            code, said = self.k.abandon(1)
+        self.assertEqual((code, self.sent, took, self.run_()["status"]), (0, [], [None], "abandoned"), said)
+
+    def cut_off(self, how: str) -> None:
+        """The command ends so while GitHub takes its time."""
+        abandon = ("import os, sys\nfrom pathlib import Path\nfrom kernel import publish\nfrom kernel.supervisor import Kernel\n"
+                   f"def closed(*_): {how}\npublish.closed = closed\nKernel(Path(sys.argv[1])).abandon(1)")
+        r = subprocess.run([sys.executable, "-B", "-c", abandon, str(self.home.path)], cwd=REPO, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def waits_for_them(self) -> None:
+        self.assertIn("sia resume 1 ", self.home.sia("status").stdout)
+        self.dispatcher().tick()
+        self.assertEqual((self.run_()["status"], self.sent), ("stopped", []))
+
+    def gives_it_up(self) -> None:
+        code, said = self.k.abandon(1)
+        self.assertEqual((code, self.run_()["status"]), (0, "abandoned"), said)
+
+    def test_it_is_interrupted(self):
+        """The Run waits for the person then, also when it had waited for something that comes by itself. The same command again does the rest."""
+        plan = {"stop_kind": "plan", "plan_wait": {"program": "fake", "until": time.time() - 1}}
+        for waited in ({}, plan, {"stop_kind": "seat"}, {"stop_kind": "login", "login_of": "fake"}):
+            with self.subTest(waited):
+                self.record(**waited)
+                self.cut_off("raise KeyboardInterrupt")
+                self.waits_for_them()
+        self.gives_it_up()
+
+    def test_it_is_interrupted_while_it_asks_them_something(self):
+        self.record(status="waiting")
+        before = self.run_()
+        self.cut_off("raise KeyboardInterrupt")
+        self.assertEqual(self.run_(), before, "the answer has it go on")
+
+    def test_it_is_killed(self):
+        self.cut_off("os.kill(os.getpid(), 9)")
+        self.waits_for_them()
+        self.gives_it_up()
+
+    def test_a_process_that_has_it_just_then(self):
+        """`sia abandon` leaves the Run to it. The Run of a dropped Order is held, so that process lets go of it by itself."""
+        k, give_up = self.k, self.k.give_up
+
+        def just_then(*args):
+            k.give_up = give_up
+            threading.Timer(0.3, k.runs.end_segment, (k.runs.take_up("a-0001", "resume"), runs.Paused.stopped())).start()
+            return give_up(*args)
+        k.give_up = just_then
+        code, said = k.abandon(1)
+        self.assertEqual((code, self.run_()["status"]), (2, "running"), said)
+        self.assertIn("Run 1 went on just now. Stop SIA with `sia stop`, and then give it up.", said)
+        self.home.wait_for(lambda: self.run_()["status"] == "stopped")
+        k.give_up = just_then
+        code, said = order_moves.command(k, "drop", self.run_()["item"]["number"])
+        self.assertEqual((code, self.run_()["status"]), (0, "abandoned"), said)
+        self.assertIn("Run 1 is given up", said)
+
+
 class GitHubBlip(Case):
     def test_a_run_stopped_because_github_did_not_answer_carries_on_once_it_answers(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
@@ -709,6 +965,11 @@ class EventLog(unittest.TestCase):
         # By the order of the events, not their times: a clock that went back changes nothing.
         self.add("attempt_resumed", "a-0002", "2001-01-01T00:00:00+00:00")
         self.assertEqual(self.history.read().person, set())
+        # From their word on, not only once its process has it.
+        self.add("stop_requested", "a-0001", "2026-12-11T11:30:00+08:00")
+        self.assertEqual(self.history.read().person, {"a-0001"})
+        self.add("resume_requested", "a-0001", "2026-12-11T11:31:00+08:00")
+        self.assertEqual(self.history.read().person, set())
         # A half-written last line waits for the next read.
         with open(self.log, "a") as f:
             f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')
@@ -716,6 +977,22 @@ class EventLog(unittest.TestCase):
         with open(self.log, "a") as f:
             f.write("}\n")
         self.assertEqual(self.history.read().person, {"a-0003"})
+
+    def test_a_word_to_go_on_counts_until_the_run_pauses_or_ends_again(self):
+        def after(*events: str) -> list[str]:
+            for event in events:
+                self.add(event, "a-0001", "2026-12-11T10:00:00+08:00")
+            return list(self.history.read().requested)
+        self.assertEqual(after("attempt_started", "attempt_paused", "resume_requested"), ["a-0001"])
+        self.assertEqual(after("attempt_resumed"), ["a-0001"], "killed right after this, its record still says paused")
+        self.assertEqual(after("attempt_paused"), [])
+        self.assertEqual(after("resume_requested", "stop_requested"), [])
+        self.assertEqual(after("resume_requested", "attempt_ended"), [], "given up")
+        self.assertEqual(after("attempt_resumed", "resume_requested", "attempt_paused"), ["a-0001"],
+                         "its record said paused before the log did, and that is when they typed it")
+        self.assertEqual(after("attempt_resumed", "attempt_paused"), [])
+        self.assertEqual(after("attempt_resumed", "resume_requested", "attempt_resumed", "attempt_paused"), [],
+                         "a killed process never told the pause before")
 
 
 class EndedByGuard(unittest.TestCase):

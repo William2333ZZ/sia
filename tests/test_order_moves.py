@@ -18,7 +18,7 @@ import time
 from unittest import mock
 
 from kernel import (decision, desks, dispatch, github_channel, keeper, kernel_approval, kernel_flow, landing, order_moves, order_ops,
-                    order_queue, picking, runs, service, workflow_host)
+                    order_queue, picking, project_flow, runs, service, workflow_host)
 from kernel.github_channel import FakeGitHub, LocalGitHub
 from kernel.records import exactly_now
 from kernel.supervisor import Kernel
@@ -783,6 +783,27 @@ class Hazards(Case):
         self.assertEqual(self.project_gh().get_pr(pr)["state"], "closed")
         self.assertIn("The decision maker dropped front#1: not wanted.", self.project_gh().get_pr(pr)["comments"][-1])
         self.assertEqual(self.project_gh().get_issue(1)["state_reason"], "not_planned")
+
+    def test_a_person_hears_of_a_pull_request_that_could_not_be_closed(self):
+        self.own({1: impl_writes({"app.txt": "new\n"})}, parallel=None)
+        self.front_item()
+        self.project_gh().fail_next("merge_pr", -1)
+        self.serve(expect=3)
+        self.project_gh().fail_next("close_pr", -1)
+        self.assertRegex(self.order("drop", "front#1"), "SIA could not close its pull request .* If branch sia/a-0001 has an open one, close it")
+        self.assertEqual(self.run_on("front#1")["status"], "abandoned")
+
+    def test_a_drop_that_is_cut_off_is_finished_by_the_next(self):
+        self.own({1: impl_writes({"app.txt": "new\n"})}, parallel=None)
+        self.front_item()
+        self.project_gh().fail_next("merge_pr", -1)
+        self.serve(expect=3)
+        pr = self.run_on("front#1")["project"]["pr"]
+        with mock.patch.object(project_flow, "close_pr", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            order_moves.command(self.kernel(), "drop", "front#1")
+        self.assertEqual((self.run_on("front#1")["status"], self.project_gh().get_pr(pr)["state"]), ("stopped", "open"))
+        self.assertIn("front#1 is dropped", self.order("drop", "front#1"))
+        self.assertEqual((self.run_on("front#1")["status"], self.project_gh().get_pr(pr)["state"]), ("abandoned", "closed"))
 
     def test_a_supervisor_that_does_not_answer_is_ended(self):
         self.home.setup({1: writes(1, sleep=30), 2: writes(2, sleep=5)}, parallel=2)

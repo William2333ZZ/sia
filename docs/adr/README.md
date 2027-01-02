@@ -348,6 +348,12 @@ files. In the repositories that are SIA's own they go once they are older than a
 Who has a Run is said under one lock, that of the seats (`RunStore.in_one_hand`): it gets a seat, a process takes it up, or it is put
 down because its process is gone or did not answer. Before, who looked at the wrong moment ended the programs of a process that had
 just begun, and called it a crash.
+That a person has a Run go on (`sia resume`) stands in the event log alone (`resuming.History`). It holds until the Run pauses or ends
+again, or until they stop it or SIA. Before, a list said it too. The list forgot the Run when a process was sent to it, so the word was
+lost when that process died at its start. Had the process itself to take the Run out, one of an older Kernel would never do so.
+Who gives a Run up (`sia abandon`, `sia order drop`) has it in hand until its pull request is closed, like a process that works on it.
+That can take a while, and nothing may carry the Run on meanwhile. When the command is cut off, the Run waits for the person, and the same
+command again gives it up.
 `tests/landing_crashes.py`, `project_crashes.py` and `kernel_crashes.py` kill the process at each step.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a

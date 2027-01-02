@@ -246,7 +246,7 @@ class RollingSwitch(Case):
         for by, changed in (("signal", False), ("sia stop", False), ("signal", True)):
             with self.subTest(by, config_changed=changed):
                 k = supervisor.Kernel(self.home.path)
-                pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+                pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
                 other = Path("the-other-kernel")
                 if changed:
                     config.write_text(config.read_text() + " ")
@@ -270,7 +270,7 @@ class RollingSwitch(Case):
         """The process would forget it, and nothing is at work in this process then."""
         self.configure()
         k = supervisor.Kernel(self.home.path)
-        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
         signals, seen = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP), []
         with mock.patch.dict(os.environ), mock.patch.object(kernels, "reexec", lambda *_: seen.extend(map(signal.getsignal, signals))):
             pool.change_over(Path("the-other-kernel"))

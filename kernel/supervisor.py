@@ -476,21 +476,30 @@ class Kernel:
         self.runs.recover()
         try:
             a = self.runs.pending(number, one=True)
+            left = self.give_up(a, "The decision maker abandoned this Run (`sia abandon`).",
+                                "The decision maker chose to abandon this Run. The workspace is kept as it is.")
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
-        left = self.give_up(a, "The decision maker abandoned this Run (`sia abandon`).",
-                            "The decision maker chose to abandon this Run. The workspace is kept as it is.")
-        return runs.EXIT_OK, attempt_text(a) + left
+        return runs.EXIT_OK, attempt_text(self.runs.get(a["id"])) + left
 
     def give_up(self, a: dict, why: str, reason: str) -> str:
         """Abandon a Run that is stopped part-way: `why` goes on its pull request, `reason` in its record. Returns what
-        there is to say besides."""
-        self.record.event("abandon_requested", a["id"])
+        there is to say besides. Refused: a process that was on its way to it has it by now."""
+        number, a = a["number"], self.runs.take_up(a["id"], "give_up")  # closing its pull request can take a while
+        if a is None:
+            raise runs.Refused(f"Run {number} went on just now. Stop SIA with `sia stop`, and then give it up.")
+        try:
+            self.record.event("abandon_requested", a["id"])
+            publish.closed(self, a, why)
+            left = [project_flow.close_pr(self, a, why)] if a.get("kind") == projects.KIND else []
+        except BaseException:  # cut off: it waits for the person, and the same command again does the rest
+            if runs.is_stopped(a):
+                self.runs.end_segment(a, runs.Paused.stopped())
+            else:  # it waits for them already, with a question or at a limit
+                self.runs.save(a)
+            raise
         # Record it as abandoned first, then withdraw the inbox items: the dispatcher would carry it on on seeing "all
         # inbox items answered" (ADR-0016).
-        publish.closed(self, a, why)
-        if a.get("kind") == projects.KIND:
-            project_flow.close_pr(self, a, why)
         self.runs.end_segment(a, runs.Finished.abandoned(reason))
         if a.get("kind") == picking.KIND:  # what a picking round asked still counts (picking.catch_up)
             return picking.still_asked(a)
@@ -499,17 +508,16 @@ class Kernel:
         except limits.ConfigError:
             pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
         except decision.Damaged as e:  # the Run is abandoned: say so first
-            return f"\n\n{e}"
-        return ""
+            left.append(str(e))
+        return "".join(f"\n\n{x}" for x in left if x)
 
     def stop(self) -> tuple[int, str]:
         """Stop every Run in progress, and the `sia serve` that works on them."""
         self.runs.recover()
         running = [a for a in self.runs.all() if runs.is_running(a)]
+        resuming.stop(self, running)
         if not running:
             return self._stop_idle_serve()
-        for a in running:
-            self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text(" ".join(a["id"] for a in running))
         if not self.see_stopped(running, runs.is_running):

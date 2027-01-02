@@ -159,7 +159,6 @@
   "items.json",
   "landing.json",
   "login.json",
-  "programs.json",
-  "resume-requests.json"
+  "programs.json"
  ]
 }

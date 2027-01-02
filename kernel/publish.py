@@ -141,8 +141,9 @@ def closed(k, a: dict, reason: str) -> None:
     """This Run was not swapped in (refused, abandoned, or its changes are already all in the current version):
     close the PR and say why."""
     if a.get("published") and not a.get("pr_closed"):
-        a["pr_closed"] = True
-        _enqueue(k, a, {"op": "close", "attempt": a["id"], "reason": reason[:COMMENT_LIMIT]})
+        # True once it is queued and no sooner: a command that is cut off before that asks for it again
+        a["pr_closed"] = _enqueue(k, a, {"op": "close", "attempt": a["id"], "reason": reason[:COMMENT_LIMIT]}, send=False)
+        flush(k)
 
 
 def rolled_back(k, version_from: int, version_to: int) -> None:

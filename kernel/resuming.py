@@ -18,10 +18,9 @@ import json
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from pathlib import Path
 from typing import Mapping
 
-from kernel import agents, decision, desks, filelock, gates, kernel_flow, kernels, plan_usage, project_tree, runs, supply, workflow_host
+from kernel import agents, decision, desks, gates, kernel_flow, kernels, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import Follower, follow
 
@@ -119,7 +118,7 @@ class Now:
     outage: frozenset = frozenset()          # those of failing that failed Runs alone would not have closed
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
-    person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
+    person: frozenset = frozenset()          # Runs a person stopped with `sia stop` and did not have go on since
     requested: frozenset = frozenset()       # Runs somebody had go on (`sia resume`), which wait for a free seat
     baseless: frozenset = frozenset()        # Kernel Line Runs that change a Kernel which the guard took out of use
     halted: bool = False                     # the guard's "stopped" mark is there (`guard stop`, ADR-0023)
@@ -266,19 +265,40 @@ def ended_by_guard(k, a: dict) -> bool:
 
 
 class History(Follower):
-    """What the event log says about stops."""
+    """What people said of each Run, with `sia stop` and `sia resume`, and whether it still holds: by the order of the events, not
+    their times. A word to go on stands nowhere else, so no process has to take it back, an older Kernel's either."""
 
-    KINDS = ("attempt_started", "attempt_resumed", "stop_requested")
+    KINDS = ("attempt_started", "attempt_resumed", "attempt_paused", "attempt_ended", "resume_requested", "stop_requested",
+             "abandon_requested")
 
     def forget(self) -> None:
-        self.person: set[str] = set()  # a person stopped it (`sia stop`) after it last started: by the order of the events, not their times
+        self.person: set[str] = set()   # a person stopped it and did not have it go on since
+        self.at_work: set[str] = set()  # it went on, and its next pause or end is not in the log yet
+        # Somebody had it go on, in the order asked. Over with its next pause or end; True: the log has yet to tell the pause that they
+        # saw in its record, and that one does not count.
+        self.requested: dict[str, bool] = {}
 
     def take(self, e: dict) -> None:
         kind, rid = e.get("event"), e.get("attempt")
-        if kind in ("attempt_started", "attempt_resumed"):
-            self.person.discard(rid)
-        elif kind == "stop_requested" and rid:
+        if not rid:
+            return  # `sia stop` while no Run was at work
+        if kind in ("stop_requested", "abandon_requested"):  # the second also when the command was cut off before it was done
             self.person.add(rid)
+            self.requested.pop(rid, None)
+        elif kind == "resume_requested":
+            self.person.discard(rid)
+            self.requested[rid] = rid in self.at_work
+        elif kind in ("attempt_started", "attempt_resumed"):
+            self.person.discard(rid)
+            self.at_work.add(rid)
+            if rid in self.requested:
+                self.requested[rid] = False  # that pause is over, also when a killed process never told it
+        else:
+            self.at_work.discard(rid)
+            if self.requested.get(rid):
+                self.requested[rid] = False
+            else:
+                self.requested.pop(rid, None)
 
 
 def _paused(attempts) -> list[dict]:
@@ -316,29 +336,28 @@ def shown(k, attempts: list[dict]) -> list[dict]:
     return [{**a, "goes_on": runs.is_stopped(a) and seen[a["id"]].by_itself} for a in attempts]
 
 
-# ====================================================================== `sia resume` while SIA runs
+# ====================================================================== `sia resume`
 
-def _requests_file(k) -> Path:
-    return k.kernel_dir / "state" / "resume-requests.json"
+def request(k, paused: list[dict], by: str = "decision_maker") -> None:
+    """Have these Runs go on. That holds until the Run pauses or ends again, whatever ends before its new process has it."""
+    for a in paused:
+        if by == "decision_maker":  # first: the Run reads whether it is held as soon as it goes on
+            desks.take_up(k, a)
+        with k.runs.in_one_hand():
+            if runs.is_pending(k.runs.get(a["id"])):  # else it went on by itself just now
+                k.record.event("resume_requested", a["id"], by=by)
+
+
+def stop(k, at_work: list[dict] = ()) -> None:
+    """A person stops SIA, and with it these Runs and every one that somebody had go on. One that still waits for its place would else go
+    on by itself at the next start, while the one that had got a place waits for their word."""
+    for rid in dict.fromkeys([*(a["id"] for a in at_work), *requested(k)]):
+        k.record.event("stop_requested", rid)
 
 
 def requested(k) -> list[str]:
-    """The Runs somebody had go on, in the order asked. Each waits for a free seat."""
-    try:
-        data = json.loads(_requests_file(k).read_text())
-    except (OSError, ValueError):
-        return []
-    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
-
-
-def request(k, attempt_ids: list[str]) -> None:
-    with filelock.rewriting(_requests_file(k), lambda: requested(k)) as waiting:
-        waiting += [x for x in attempt_ids if x not in waiting]
-
-
-def withdraw(k, attempt_id: str) -> None:
-    with filelock.rewriting(_requests_file(k), lambda: requested(k)) as waiting:
-        waiting[:] = [x for x in waiting if x != attempt_id]
+    """The Runs that somebody had go on, in the order asked. One that is still paused waits for a free seat or for its new process."""
+    return list(follow(k, History).requested)
 
 
 # ====================================================================== the dispatcher's side

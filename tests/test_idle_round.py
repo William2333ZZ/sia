@@ -54,7 +54,7 @@ class Runs(Case):
 
     def test_a_round_with_nothing_to_do_opens_no_run_that_is_over(self):
         cfg, _ = self.k.config.startable(self.k)
-        pool = parallel.Pool.open(self.k, cfg, desks.sia(self.k), workflow_host.decision_maker(self.k), [], resident=True)
+        pool = parallel.Pool.open(self.k, cfg, desks.sia(self.k), workflow_host.decision_maker(self.k), resident=True)
         with mock.patch.object(parallel, "POLL_SECONDS", 0.01):
             for _ in range(2):  # the first one records what it found: an event, which the next one reads
                 pool.next_look = 0.0  # it looks for new work too

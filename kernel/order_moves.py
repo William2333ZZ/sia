@@ -99,7 +99,10 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
             return runs.EXIT_REFUSED, f"{shown} is not dropped: {run} ended before it could be stopped, and {shown} is done. {_ending(a)}"
         if runs.is_pending(a):
             reason = f"The decision maker dropped {shown}{f': {why}' if why else ''}."
-            said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
+            try:
+                said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
+            except runs.Refused:  # the process that has it just now lets go by itself, because the Order is held
+                return _drop(desk, n, a, why)
     said += settle_inbox(desk, n, "reject", "The decision maker dropped this Order.")
     try:
         desks.close(desk, n, f"The decision maker dropped this Order{f': {why}' if why else ''}. SIA does not do it.", None,
@@ -134,9 +137,10 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
             (f"{run} ended before it could be stopped, and {shown} is done. {_ending(a)}" if runs.is_succeeded(a) else
              f"{run} ended before it could be stopped, without doing {shown}: {_ending(a)} SIA takes it again only when you "
              f"approve it: `sia approve {arg}`.")
-    if _goes_on(k, a):
-        resuming.withdraw(k, a["id"])
-        k.runs.end_segment(a, runs.Paused.stopped())
+    with k.runs.in_one_hand():  # a process may be on its way to it: one that has it by now lets go by itself
+        a = k.runs.get(a["id"])
+        if runs.is_pending(a) and _goes_on(k, a):
+            k.runs.end_segment(a, runs.Paused.stopped())
     return runs.EXIT_OK, (f"{run} is kept part-way. SIA does not go on with {shown} until you say so: "
                           f"`sia resume {a['number']}` goes on, `sia order drop {arg}` gives it up.")
 
