@@ -244,6 +244,9 @@ class Trouble(unittest.TestCase):
         self.assertEqual(state["probation"]["kernel"], "k2")
         # Dispatch runs again: the guard does not lift the mark itself (only a person's command does); it says once "I watch nothing now"
         alive = {**stopped, "dispatcher_alive": True, "heartbeat_age": 1}
+        state, actions = logic.tick(state, {**alive, "began_after_stop": False}, NOW + 270)
+        self.assertEqual(actions, [], "the one that was stopped is still on its way out")
+        alive["began_after_stop"] = True
         state, actions = logic.tick(state, alive, NOW + 300)
         self.assertEqual(kinds(actions), ["alert"])
         self.assertIn("resume", actions[0]["text"])
@@ -582,6 +585,20 @@ class Shell(unittest.TestCase):
         self.assertIsNotNone(old.wait(timeout=20))  # the dispatcher running the broken Kernel is ended
         self.wait_for(lambda: len(self.home.started()) == 2, "dispatch restarted from the good one")
         self.assertTrue(self.home.started()[1].startswith("k1 "))
+
+    def test_one_that_still_ends_does_not_run_again(self):
+        """`sia stop` leaves the mark first and then waits for the work in progress. The guard may look just then."""
+        self.seed()
+        alert, lock = self.home.kernel / "guard" / "ALERT.md", self.home.kernel / "supervisor.lock"
+        with open(lock, "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            (self.home.kernel / "guard" / "stopped").write_text("{}")
+            self.tick()
+            self.assertFalse(alert.exists())
+            held.write("dispatches")  # as a dispatcher does when it starts
+            held.flush()
+            self.tick()
+        self.assertIn("is running again", alert.read_text())
 
     def test_the_emergency_stop_is_not_undone_by_the_next_look(self):
         self.seed()

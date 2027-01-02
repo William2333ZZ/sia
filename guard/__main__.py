@@ -214,6 +214,13 @@ def _events_tail(p: Paths) -> list[dict]:
     return out
 
 
+def _written(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def observe(p: Paths, now: float) -> dict:
     # The Runs before the Kernel in use: one that a new Kernel starts in between is new to the next look, which sees the switch
     runs = [{"number": a["number"], "kernel": a.get("kernel"), "status": a["status"], "phase": a.get("phase")} for a in _attempts(p)]
@@ -227,7 +234,7 @@ def observe(p: Paths, now: float) -> dict:
         beat = None
     return {"current": current if isinstance(current, str) else None, "stored": stored, "dispatcher_alive": alive,
             "reexec_pending_age": logic.reexec_pending_age(_events_tail(p), current, now) if current else None,
-            "heartbeat_age": beat, "stopped": p.stopped.exists(), "runs": runs}
+            "heartbeat_age": beat, "stopped": p.stopped.exists(), "began_after_stop": _written(p.run_lock) > _written(p.stopped), "runs": runs}
 
 
 def _config(p: Paths) -> dict:

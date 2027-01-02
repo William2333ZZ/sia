@@ -74,8 +74,9 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
 
     obs: current (the current Kernel's id; None without a Kernel store), stored (what the store holds),
     dispatcher_alive, reexec_pending_age (seconds since the dispatcher switched to the current Kernel without reporting
-    in; else None), heartbeat_age (how long the heartbeat file has not been updated; None without one), runs (number,
-    kernel, status, phase)."""
+    in; else None), heartbeat_age (how long the heartbeat file has not been updated; None without one), stopped (whether
+    the "stopped" mark is there), began_after_stop (whether the dispatcher began after that mark was left; one that did not
+    is still on its way out), runs (number, kernel, status, phase)."""
     state = {**new_state(), **state}
     gap = now - state["last_tick"] if isinstance(state.get("last_tick"), (int, float)) else None
     state["last_tick"] = now
@@ -87,15 +88,15 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     if current == state["seen"] or not obs.get("stopped"):  # a switch under the mark is noticed once the mark is lifted
         state["last_number"] = last_number
     if obs.get("stopped"):
-        # A person stopped everything with the hard stop. While the "stopped" mark is there, nothing is judged and
-        # nothing started. Only a person's command lifts the mark (guard resume), never the guard itself; if dispatch
-        # runs again, say once that no one is guarding now.
+        # A person stopped SIA. While the "stopped" mark is there, nothing is judged and nothing started. Only a person's
+        # command lifts the mark (guard resume), never the guard itself; if dispatch runs again, say once that no one is
+        # guarding now.
         if state.get("probation"):
             state["probation"] = {**state["probation"], "stale_ticks": 0}
-        if obs["dispatcher_alive"] and not state.get("stopped_alerted"):
+        if obs["dispatcher_alive"] and obs.get("began_after_stop") and not state.get("stopped_alerted"):
             state["stopped_alerted"] = True
             return state, [{"do": "alert", "text": (
-                "The dispatcher is running again, but the \"stopped\" mark from the emergency stop is still there: the guard "
+                "The dispatcher is running again, but the \"stopped\" mark of the last stop is still there: the guard "
                 "watches nothing now and rolls nothing back if something goes wrong. To resume guarding, a person runs "
                 "`python3 <home>/kernel/guard resume --home <home>`.")}]
         return state, []
