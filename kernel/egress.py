@@ -26,6 +26,7 @@ Only the standard library; it imports nothing from the Kernel. The decisions (ta
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import os
 import re
@@ -43,6 +44,9 @@ MAX_HEAD = 8192
 HEAD_SECONDS = 10  # for the whole request head, however it is sent: a deadline, not a limit on each read
 CONNECT_SECONDS = 15
 IDLE_SECONDS = 600  # a tunnel that carries no byte either way for this long is closed
+# Seconds without a byte from the other end until the system asks whether it is still there, seconds between two such
+# questions, and how many without an answer end the connection. Go's programs do the same by default.
+ASKS_AFTER, ASKS_AGAIN, ASKS = 15, 15, 9
 MAX_TUNNELS = 64
 LONGEST_PATH = 100  # bytes: a unix socket's path must fit in sockaddr_un on both systems
 MOST_NAMES = 10  # hosts kept in Relay.missed, for a text that a person reads
@@ -137,6 +141,17 @@ def _head(sock: socket.socket, seconds: float) -> tuple[bytes, bytes]:
     if len(head) > MAX_HEAD:
         raise Refused(431, "the request head is too long")
     return head, rest
+
+
+def watched(sock: socket.socket) -> socket.socket:
+    """Have the system end sock when its other end is gone, also while nothing is sent. A computer that slept or changed its
+    network hears nothing of that, and would else wait for an answer that never comes."""
+    after = socket.TCP_KEEPIDLE if hasattr(socket, "TCP_KEEPIDLE") else socket.TCP_KEEPALIVE  # the same, as macOS calls it
+    with contextlib.suppress(OSError):  # it is over already: whoever reads it next hears so
+        for option, n in ((after, ASKS_AFTER), (socket.TCP_KEEPINTVL, ASKS_AGAIN), (socket.TCP_KEEPCNT, ASKS)):
+            sock.setsockopt(socket.IPPROTO_TCP, option, n)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    return sock
 
 
 def _authority(address: str) -> str:
@@ -245,12 +260,12 @@ class Relay:
         if self.proxy is None:
             for address in addresses:
                 try:
-                    return socket.create_connection((address, PORT), timeout=CONNECT_SECONDS), b""
+                    return watched(socket.create_connection((address, PORT), timeout=CONNECT_SECONDS)), b""
                 except OSError:
                     continue
             raise Refused(502, f"could not connect to {host}", host, SILENT)
         try:
-            up = socket.create_connection(self.proxy, timeout=CONNECT_SECONDS)
+            up = watched(socket.create_connection(self.proxy, timeout=CONNECT_SECONDS))
         except OSError:
             raise Refused(502, "could not connect to this machine's proxy", host, PROXY) from None
         try:

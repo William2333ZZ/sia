@@ -49,7 +49,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import claude_login, doing, filelock, gemini, kernel_line, launcher, plan_usage, supply
+from kernel import claude_login, doing, egress, filelock, gemini, kernel_line, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 from kernel.records import brief, now, once, wiped
 
@@ -2950,7 +2950,7 @@ class Gateway:
                 if isinstance(e, TimeoutError):
                     raise NeverThere from e
                 raise
-            sock = conn.sock  # conn forgets it when the service says it will close after its answer
+            sock = egress.watched(conn.sock)  # conn forgets it when the service says it will close after its answer
             self._socks.add(sock)
             if self.closed:
                 raise OSError("closed")
