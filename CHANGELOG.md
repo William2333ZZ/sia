@@ -107,6 +107,8 @@ On `master` since 0.4.0:
 - When you approve an Order while SIA is not running, `sia approve` says so and gives the command that starts it.
 - `install.sh --remove` gives the whole command to type first when a service still starts SIA. At its end it names what SIA's page
   left on your computer.
+- SIA's page no longer warns of "fatal: not a git repository" where you installed SIA with the line in the README. Nothing was wrong
+  there.
 
 ## 0.4.0 (2026-12-31)
 
